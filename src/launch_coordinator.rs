@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use niri_ipc::{socket::Socket, Request, Event};
 use std::sync::mpsc::{channel, Sender, Receiver};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -10,7 +10,12 @@ pub fn launch_and_wait(command: &[String], timeout: Duration) -> Result<u64> {
     let (pid_tx, pid_rx): (Sender<i32>, Receiver<i32>) = channel();
     let (window_id_tx, window_id_rx): (Sender<Result<u64>>, Receiver<Result<u64>>) = channel();
 
-    let _handle = spawn_listener(timeout, ready_tx, pid_rx, window_id_tx.clone())?;
+    let window_id_tx_clone = window_id_tx.clone();
+    thread::spawn(move || {
+        if let Err(e) = event_listener(timeout, ready_tx, pid_rx, window_id_tx) {
+            let _ = window_id_tx_clone.send(Err(e));
+        }
+    });
 
     ready_rx.recv_timeout(timeout)
         .context("Event listener failed to start")?;
@@ -24,22 +29,6 @@ pub fn launch_and_wait(command: &[String], timeout: Duration) -> Result<u64> {
         .map_err(|e| anyhow::anyhow!("Timeout waiting for window to appear: {}", e))?;
 
     Ok(window_id_result?)
-}
-
-fn spawn_listener(
-    timeout: Duration,
-    ready_tx: Sender<()>,
-    pid_rx: Receiver<i32>,
-    window_id_tx: Sender<Result<u64>>,
-) -> Result<JoinHandle<()>> {
-    let window_id_tx_clone = window_id_tx.clone();
-    let handle = thread::spawn(move || {
-        if let Err(e) = event_listener(timeout, ready_tx, pid_rx, window_id_tx) {
-            let _ = window_id_tx_clone.send(Err(e));
-        }
-    });
-
-    Ok(handle)
 }
 
 fn event_listener(
