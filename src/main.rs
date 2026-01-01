@@ -11,6 +11,7 @@ use window::{get_windows, move_windows_to_workspace};
 use workspace::{find_last_workspace, move_workspace_to_index};
 use std::time::Duration;
 use std::collections::HashSet;
+use std::vec;
 
 fn get_target_workspace(cli: &Cli, windows: &[niri_ipc::Window]) -> Result<WorkspaceReferenceArg> {
     if cli.workspace.is_none() {
@@ -58,11 +59,20 @@ fn main() -> Result<()> {
         eprintln!("Found window ID: {}", window_id);
 
         HashSet::from([window_id])
-    } else {
-        if matchers.is_empty() {
-            anyhow::bail!("At least one matcher must be provided (--id, --title, --app-id, or --pid)");
-        }
+    } else if matchers.is_empty() {
+        eprintln!("No matchers provided, launching default terminal: x-terminal-emulator");
 
+        let implicit_command = vec
+!["x-terminal-emulator".to_string()];
+
+        let timeout = Duration::from_secs(cli.timeout.unwrap_or(10));
+        let window_id = launch_coordinator::launch_and_wait(&implicit_command, timeout)
+            .context("Failed to launch and wait for window")?;
+
+        eprintln!("Found window ID: {}", window_id);
+
+        HashSet::from([window_id])
+    } else {
         find_matching_windows(&windows, &matchers)
     };
 
