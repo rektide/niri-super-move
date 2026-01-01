@@ -7,7 +7,7 @@ use clap::Parser;
 use matchers::{build_matchers, find_matching_windows, Cli};
 use niri_ipc::{socket::Socket, WorkspaceReferenceArg};
 use window::{get_windows, move_windows_to_workspace};
-use workspace::bump_workspaces_down;
+use workspace::{find_last_workspace, move_workspace_to_index};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -47,11 +47,6 @@ fn main() -> Result<()> {
 
     let is_workspace_zero = matches!(target_workspace, WorkspaceReferenceArg::Index(0));
 
-    if is_workspace_zero {
-        eprintln!("Workspace 0 mode: bumping workspaces down, then moving matched windows to workspace 1");
-        bump_workspaces_down(&mut socket, cli.verbose)?;
-    }
-
     let matched_window_ids = find_matching_windows(&windows, &matchers);
 
     if matched_window_ids.is_empty() && !is_workspace_zero {
@@ -62,20 +57,44 @@ fn main() -> Result<()> {
 
     if unique_count > 0 {
         let final_target = if is_workspace_zero {
+            let workspace = find_last_workspace(&mut socket, cli.verbose)?;
+            let target_index = workspace.idx;
+
+            eprintln!(
+                "\nMoving {} unique window(s) to workspace index {} (id: {})",
+                unique_count,
+                target_index,
+                workspace.id
+            );
+
+            move_windows_to_workspace(
+                &mut socket,
+                &matched_window_ids,
+                &WorkspaceReferenceArg::Id(workspace.id),
+                !cli.no_focus,
+            )?;
+
+            eprintln!("Successfully moved {} window(s) to workspace {}", unique_count, target_index);
+
+            eprintln!("Moving workspace {} to index 1", target_index);
+            move_workspace_to_index(&mut socket, workspace.id, 1, cli.verbose)?;
+
             WorkspaceReferenceArg::Index(1)
         } else {
             target_workspace
         };
 
-        eprintln!(
-            "\nMoving {} unique window(s) to workspace '{:?}'",
-            unique_count,
-            final_target
-        );
+        if !is_workspace_zero {
+            eprintln!(
+                "\nMoving {} unique window(s) to workspace '{:?}'",
+                unique_count,
+                final_target
+            );
 
-        move_windows_to_workspace(&mut socket, &matched_window_ids, &final_target, !cli.no_focus)?;
+            move_windows_to_workspace(&mut socket, &matched_window_ids, &final_target, !cli.no_focus)?;
 
-        eprintln!("Successfully moved {} window(s)", unique_count);
+            eprintln!("Successfully moved {} window(s)", unique_count);
+        }
     } else if is_workspace_zero {
         eprintln!("No windows matched in workspace 0 mode (this is OK)");
     }

@@ -13,43 +13,64 @@ pub fn get_workspaces(socket: &mut Socket) -> Result<Vec<Workspace>> {
     }
 }
 
-pub fn bump_workspaces_down(socket: &mut Socket, verbose: bool) -> Result<()> {
+pub fn find_last_workspace(socket: &mut Socket, verbose: bool) -> Result<Workspace> {
     let workspaces = get_workspaces(socket)?;
 
     if verbose {
         eprintln!("Found {} workspace(s)", workspaces.len());
+        for workspace in &workspaces {
+            eprintln!(
+                "  - Index: {}, ID: {}, Name: {:?}, Output: {:?}",
+                workspace.idx, workspace.id, workspace.name, workspace.output
+            );
+        }
     }
 
-    // Find the workspace with the highest index
     let last_workspace = workspaces
         .iter()
         .max_by_key(|w| w.idx)
         .context("No workspaces found")?;
 
     if verbose {
+        eprintln!("Using last workspace (index: {})", last_workspace.idx);
+    }
+
+    Ok(last_workspace.clone())
+}
+
+pub fn move_workspace_to_index(socket: &mut Socket, workspace_id: u64, index: usize, verbose: bool) -> Result<()> {
+    if verbose {
         eprintln!(
-            "Moving last workspace (index: {}, id: {}) to index 1",
-            last_workspace.idx, last_workspace.id
+            "Moving workspace id {} to index {}",
+            workspace_id, index
         );
     }
 
     let action = Action::MoveWorkspaceToIndex {
-        index: 1,
-        reference: Some(niri_ipc::WorkspaceReferenceArg::Id(last_workspace.id)),
+        index,
+        reference: Some(niri_ipc::WorkspaceReferenceArg::Id(workspace_id)),
     };
+
+    if verbose {
+        eprintln!("Sending action: MoveWorkspaceToIndex {{ index: {}, reference: Id({}) }}", index, workspace_id);
+    }
 
     let reply = socket
         .send(Request::Action(action))
         .context("Failed to send move workspace action")?;
 
     match reply {
-        Ok(Response::Handled) => {}
+        Ok(Response::Handled) => {
+            if verbose {
+                eprintln!("Action handled by niri");
+            }
+        }
         Ok(response) => anyhow::bail!("Unexpected response: {:?}", response),
         Err(e) => anyhow::bail!("Error from niri: {}", e),
     }
 
     if verbose {
-        eprintln!("Workspace bump complete");
+        eprintln!("Workspace move complete");
     }
 
     Ok(())
