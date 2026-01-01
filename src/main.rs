@@ -9,6 +9,8 @@ use matchers::{build_matchers, find_matching_windows, Cli};
 use niri_ipc::{socket::Socket, WorkspaceReferenceArg};
 use window::{get_windows, move_windows_to_workspace};
 use workspace::{find_last_workspace, move_workspace_to_index};
+use std::time::Duration;
+use std::collections::HashSet;
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -17,38 +19,52 @@ fn main() -> Result<()> {
 
     let windows = get_windows(&mut socket, cli.verbose)?;
 
-    let target_workspace = match &cli.workspace {
-        Some(ws) => {
-            if ws == "0" {
-                WorkspaceReferenceArg::Index(0)
-            } else {
-                parse_workspace_arg(ws)?
-            }
+    let matchers = build_matchers(&cli);
+
+    let matched_window_ids = if let Some(command) = &cli.command {
+        eprintln!("Command mode: launching {:?} and waiting for window", command);
+
+        let timeout = Duration::from_secs(cli.timeout.unwrap_or(10));
+        let window_id = launch_coordinator::launch_and_wait(command, timeout)
+            .context("Failed to launch and wait for window")?;
+
+        eprintln!("Found window ID: {}", window_id);
+
+        HashSet::from([window_id])
+    } else {
+        if matchers.is_empty() {
+            anyhow::bail!("At least one matcher must be provided (--id, --title, --app-id, or --pid)");
         }
-        None => {
-            let focused_window = windows.iter().find(|w| w.is_focused);
-            match focused_window {
-                Some(window) => match window.workspace_id {
-                    Some(id) => {
-                        eprintln!("Using current workspace: {}", id);
-                        WorkspaceReferenceArg::Id(id)
-                    }
-                    None => anyhow::bail!("Focused window has no workspace id"),
-                },
-                None => anyhow::bail!("No focused window found"),
+
+        find_matching_windows(&windows, &matchers)
+    };
+
+    let target_workspace = if cli.workspace.is_none() && matchers.is_empty() {
+        let focused_window = windows.iter().find(|w| w.is_focused);
+        match focused_window {
+            Some(window) => match window.workspace_id {
+                Some(id) => {
+                    eprintln!("Using current workspace: {}", id);
+                    WorkspaceReferenceArg::Id(id)
+                }
+                None => anyhow::bail!("Focused window has no workspace id"),
+            },
+            None => anyhow::bail!("No focused window found"),
+        }
+    } else {
+        match &cli.workspace {
+            Some(ws) => {
+                if ws == "0" {
+                    WorkspaceReferenceArg::Index(0)
+                } else {
+                    parse_workspace_arg(ws)?
+                }
             }
+            None => anyhow::bail!("Must specify workspace or use matchers"),
         }
     };
 
-    let matchers = build_matchers(&cli);
-
-    if matchers.is_empty() {
-        anyhow::bail!("At least one matcher must be provided (--id, --title, --app-id, or --pid)");
-    }
-
     let is_workspace_zero = matches!(target_workspace, WorkspaceReferenceArg::Index(0));
-
-    let matched_window_ids = find_matching_windows(&windows, &matchers);
 
     if matched_window_ids.is_empty() && !is_workspace_zero {
         anyhow::bail!("No windows matched any of the provided patterns");
