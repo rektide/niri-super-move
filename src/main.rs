@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::Parser;
-use niri_ipc::{socket::Socket, Action, Request, Response, WorkspaceReferenceArg, Window};
+use niri_ipc::{socket::Socket, Action, Request, Response, WorkspaceReferenceArg, Window, Workspace};
 use regex::Regex;
 use std::collections::HashSet;
 
@@ -166,13 +166,56 @@ fn main() -> Result<()> {
         anyhow::bail!("At least one matcher must be provided (--id, --title, or --app-id)");
     }
 
+    let is_workspace_zero = matches!(target_workspace, WorkspaceReferenceArg::Index(0));
+
+    if is_workspace_zero {
+        eprintln!("Workspace 0 mode: moving all windows to next workspace, then matched windows to workspace 1");
+
+        let workspaces = get_workspaces(&mut socket)?;
+        let workspace_ids: Vec<u64> = workspaces.iter().map(|w| w.id).collect();
+
+        for window in &windows {
+            if let Some(current_workspace_id) = window.workspace_id {
+                let current_index = workspace_ids
+                    .iter()
+                    .position(|&id| id == current_workspace_id)
+                    .unwrap_or(0);
+
+                let next_index = (current_index + 1) % workspace_ids.len();
+                let next_workspace_id = workspace_ids[next_index];
+
+                eprintln!(
+                    "Moving window {} (ID: {}) from workspace {} to workspace {}",
+                    window.title.as_deref().unwrap_or("<none>"),
+                    window.id,
+                    current_workspace_id,
+                    next_workspace_id
+                );
+                move_window_to_workspace(
+                    &mut socket,
+                    window.id,
+                    &WorkspaceReferenceArg::Id(next_workspace_id),
+                    false,
+                )?;
+            }
+        }
+
+        eprintln!("Moving matched windows to workspace 1");
+    }
+
+    if matchers.is_empty() {
+        anyhow::bail!("At least one matcher must be provided (--id, --title, or --app-id)");
+    }
+
     let mut matched_window_ids = HashSet::new();
 
     let matching_results = find_matching_windows(&windows, &matchers);
 
     for (matcher, matched_windows) in matching_results {
         if matched_windows.is_empty() {
-            eprintln!("Warning: No windows matched {}", matcher.description());
+            if !is_workspace_zero {
+                eprintln!("Warning: No windows matched {}", matcher.description());
+            }
         } else {
             eprintln!(
                 "{} matched {} window(s)",
@@ -193,24 +236,33 @@ fn main() -> Result<()> {
         }
     }
 
-    if matched_window_ids.is_empty() {
-        eprintln!("Error: No windows matched any of the provided patterns");
-        std::process::exit(2);
+    if matched_window_ids.is_empty() && !is_workspace_zero {
+        anyhow::bail!("No windows matched any of the provided patterns");
     }
 
     let unique_count = matched_window_ids.len();
 
-    eprintln!(
-        "\nMoving {} unique window(s) to workspace '{:?}'",
-        unique_count,
-        target_workspace
-    );
+    if unique_count > 0 {
+        let final_target = if is_workspace_zero {
+            WorkspaceReferenceArg::Index(1)
+        } else {
+            target_workspace
+        };
 
-    for window_id in matched_window_ids {
-        move_window_to_workspace(&mut socket, window_id, &target_workspace, !cli.no_focus)?;
+        eprintln!(
+            "\nMoving {} unique window(s) to workspace '{:?}'",
+            unique_count,
+            final_target
+        );
+
+        for window_id in matched_window_ids {
+            move_window_to_workspace(&mut socket, window_id, &final_target, !cli.no_focus)?;
+        }
+
+        eprintln!("Successfully moved {} window(s)", unique_count);
+    } else if is_workspace_zero {
+        eprintln!("No windows matched in workspace 0 mode (this is OK)");
     }
-
-    eprintln!("Successfully moved {} window(s)", unique_count);
 
     Ok(())
 }
@@ -235,6 +287,18 @@ fn get_windows(socket: &mut Socket, verbose: bool) -> Result<Vec<Window>> {
             }
             Ok(windows)
         }
+        Ok(response) => anyhow::bail!("Unexpected response: {:?}", response),
+        Err(e) => anyhow::bail!("Error from niri: {}", e),
+    }
+}
+
+fn get_workspaces(socket: &mut Socket) -> Result<Vec<Workspace>> {
+    let reply = socket
+        .send(Request::Workspaces)
+        .context("Failed to request workspaces list")?;
+
+    match reply {
+        Ok(Response::Workspaces(workspaces)) => Ok(workspaces),
         Ok(response) => anyhow::bail!("Unexpected response: {:?}", response),
         Err(e) => anyhow::bail!("Error from niri: {}", e),
     }
