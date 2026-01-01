@@ -42,7 +42,7 @@ fn main() -> Result<()> {
     let matchers = build_matchers(&cli);
 
     if matchers.is_empty() {
-        anyhow::bail!("At least one matcher must be provided (--id, --title, or --app-id)");
+        anyhow::bail!("At least one matcher must be provided (--id, --title, --app-id, or --pid)");
     }
 
     let is_workspace_zero = matches!(target_workspace, WorkspaceReferenceArg::Index(0));

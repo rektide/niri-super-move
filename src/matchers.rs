@@ -5,6 +5,7 @@ pub enum WindowMatcher {
     Id(u64, String),
     Title(Regex, String),
     AppId(Regex, String),
+    Pid(i32, String),
 }
 
 impl WindowMatcher {
@@ -20,6 +21,10 @@ impl WindowMatcher {
         Self::AppId(regex, description)
     }
 
+    pub fn new_pid(pid: i32, description: String) -> Self {
+        Self::Pid(pid, description)
+    }
+
     pub fn matches(&self, window: &Window) -> bool {
         match self {
             Self::Id(id, _) => window.id == *id,
@@ -33,6 +38,7 @@ impl WindowMatcher {
                 .as_deref()
                 .map(|a| regex.is_match(a))
                 .unwrap_or(false),
+            Self::Pid(pid, _) => window.pid == Some(*pid),
         }
     }
 
@@ -41,6 +47,7 @@ impl WindowMatcher {
             Self::Id(_, desc) => desc,
             Self::Title(_, desc) => desc,
             Self::AppId(_, desc) => desc,
+            Self::Pid(_, desc) => desc,
         }
     }
 }
@@ -66,6 +73,10 @@ pub struct Cli {
     #[arg(short = 'a', long, value_name = "PATTERN")]
     pub app_id: Vec<String>,
 
+    /// Process ID to move (can be specified multiple times)
+    #[arg(short = 'p', long, value_name = "PID")]
+    pub pid: Vec<String>,
+
     /// Don't follow focus after moving
     #[arg(short = 'f', long, default_value_t = false)]
     pub no_focus: bool,
@@ -80,7 +91,7 @@ pub struct Cli {
 }
 
 pub fn build_matchers(cli: &Cli) -> Vec<WindowMatcher> {
-    let mut matchers = Vec::with_capacity(cli.id.len() + cli.title.len() + cli.app_id.len());
+    let mut matchers = Vec::with_capacity(cli.id.len() + cli.title.len() + cli.app_id.len() + cli.pid.len());
 
     for id_str in &cli.id {
         if let Ok(id_num) = id_str.parse::<u64>() {
@@ -123,6 +134,15 @@ pub fn build_matchers(cli: &Cli) -> Vec<WindowMatcher> {
         }
     }
 
+    for pid_str in &cli.pid {
+        if let Ok(pid_num) = pid_str.parse::<i32>() {
+            let description = format!("PID '{}'", pid_str);
+            matchers.push(WindowMatcher::new_pid(pid_num, description));
+        } else {
+            eprintln!("Warning: Invalid PID '{}'", pid_str);
+        }
+    }
+
     matchers
 }
 
@@ -149,10 +169,11 @@ pub fn find_matching_windows<'a>(
             );
             for window in &matched {
                 eprintln!(
-                    "  - ID: {}, Title: {}, App-ID: {}",
+                    "  - ID: {}, Title: {}, App-ID: {}, PID: {}",
                     window.id,
                     window.title.as_deref().unwrap_or("<none>"),
-                    window.app_id.as_deref().unwrap_or("<none>")
+                    window.app_id.as_deref().unwrap_or("<none>"),
+                    window.pid.map(|p| p.to_string()).unwrap_or_else(|| "<none>".to_string())
                 );
             }
         } else {
