@@ -1,5 +1,5 @@
 use niri_ipc::Window;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 
 pub enum WindowMatcher {
     Id(u64, String),
@@ -73,6 +73,10 @@ pub struct Cli {
     /// Verbose output
     #[arg(short = 'v', long, default_value_t = false)]
     pub verbose: bool,
+
+    /// Case-sensitive regex matching (default: case-insensitive)
+    #[arg(short = 'I', long, default_value_t = false)]
+    pub case_sensitive: bool,
 }
 
 pub fn build_matchers(cli: &Cli) -> Vec<WindowMatcher> {
@@ -86,7 +90,15 @@ pub fn build_matchers(cli: &Cli) -> Vec<WindowMatcher> {
     }
 
     for pattern in &cli.title {
-        if let Ok(regex) = Regex::new(pattern) {
+        let regex = if cli.case_sensitive {
+            Regex::new(pattern)
+        } else {
+            RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+        };
+
+        if let Ok(regex) = regex {
             let description = format!("Title pattern '{}'", pattern);
             matchers.push(WindowMatcher::new_title(regex, description));
         } else {
@@ -95,7 +107,15 @@ pub fn build_matchers(cli: &Cli) -> Vec<WindowMatcher> {
     }
 
     for pattern in &cli.app_id {
-        if let Ok(regex) = Regex::new(pattern) {
+        let regex = if cli.case_sensitive {
+            Regex::new(pattern)
+        } else {
+            RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+        };
+
+        if let Ok(regex) = regex {
             let description = format!("App-ID pattern '{}'", pattern);
             matchers.push(WindowMatcher::new_app_id(regex, description));
         } else {
