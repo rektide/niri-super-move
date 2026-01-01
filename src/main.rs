@@ -59,6 +59,17 @@ fn main() -> Result<()> {
         eprintln!("Found window ID: {}", window_id);
 
         HashSet::from([window_id])
+    } else if cli.current {
+        eprintln!("Current mode: matching focused window");
+
+        let focused_window = windows.iter().find(|w| w.is_focused);
+        match focused_window {
+            Some(window) => {
+                eprintln!("Matched focused window: ID {}", window.id);
+                HashSet::from([window.id])
+            }
+            None => anyhow::bail!("No focused window found"),
+        }
     } else if matchers.is_empty() {
         eprintln!("No matchers provided, launching default terminal: x-terminal-emulator");
 

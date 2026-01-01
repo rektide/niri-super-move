@@ -96,6 +96,10 @@ pub struct Cli {
     /// Timeout in seconds for window to appear (default: 10)
     #[arg(long, value_name = "SECONDS")]
     pub timeout: Option<u64>,
+
+    /// Match currently focused window
+    #[arg(short = 'c', long, default_value_t = false)]
+    pub current: bool,
 }
 
 pub fn build_matchers(cli: &Cli) -> Vec<WindowMatcher> {
