@@ -7,9 +7,9 @@ use std::collections::HashSet;
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
 struct Cli {
-    /// Target workspace (id, index, or name)
-    #[arg(value_name = "WORKSPACE", required = true)]
-    workspace: String,
+    /// Target workspace (id, index, or name). If not provided, uses current workspace
+    #[arg(value_name = "WORKSPACE")]
+    workspace: Option<String>,
 
     /// Window ID to move (can be specified multiple times)
     #[arg(short = 'i', long, value_name = "ID")]
@@ -143,7 +143,22 @@ fn main() -> Result<()> {
 
     let windows = get_windows(&mut socket, cli.verbose)?;
 
-    let target_workspace = parse_workspace_arg(&cli.workspace)?;
+    let target_workspace = match &cli.workspace {
+        Some(ws) => parse_workspace_arg(ws)?,
+        None => {
+            let focused_window = windows.iter().find(|w| w.is_focused);
+            match focused_window {
+                Some(window) => match window.workspace_id {
+                    Some(id) => {
+                        eprintln!("Using current workspace: {}", id);
+                        WorkspaceReferenceArg::Id(id)
+                    }
+                    None => anyhow::bail!("Focused window has no workspace id"),
+                },
+                None => anyhow::bail!("No focused window found"),
+            }
+        }
+    };
 
     let matchers = build_matchers(&cli);
 
