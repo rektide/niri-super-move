@@ -12,6 +12,33 @@ use workspace::{find_last_workspace, move_workspace_to_index};
 use std::time::Duration;
 use std::collections::HashSet;
 
+fn get_target_workspace(cli: &Cli, windows: &[niri_ipc::Window]) -> Result<WorkspaceReferenceArg> {
+    if cli.workspace.is_none() {
+        let focused_window = windows.iter().find(|w| w.is_focused);
+        match focused_window {
+            Some(window) => match window.workspace_id {
+                Some(id) => {
+                    eprintln!("Using current workspace: {}", id);
+                    Ok(WorkspaceReferenceArg::Id(id))
+                }
+                None => anyhow::bail!("Focused window has no workspace id"),
+            },
+            None => anyhow::bail!("No focused window found"),
+        }
+    } else {
+        match &cli.workspace {
+            Some(ws) => {
+                if ws == "0" {
+                    Ok(WorkspaceReferenceArg::Index(0))
+                } else {
+                    parse_workspace_arg(ws)
+                }
+            }
+            None => anyhow::bail!("Must specify workspace"),
+        }
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -39,30 +66,7 @@ fn main() -> Result<()> {
         find_matching_windows(&windows, &matchers)
     };
 
-    let target_workspace = if cli.workspace.is_none() && matchers.is_empty() {
-        let focused_window = windows.iter().find(|w| w.is_focused);
-        match focused_window {
-            Some(window) => match window.workspace_id {
-                Some(id) => {
-                    eprintln!("Using current workspace: {}", id);
-                    WorkspaceReferenceArg::Id(id)
-                }
-                None => anyhow::bail!("Focused window has no workspace id"),
-            },
-            None => anyhow::bail!("No focused window found"),
-        }
-    } else {
-        match &cli.workspace {
-            Some(ws) => {
-                if ws == "0" {
-                    WorkspaceReferenceArg::Index(0)
-                } else {
-                    parse_workspace_arg(ws)?
-                }
-            }
-            None => anyhow::bail!("Must specify workspace or use matchers"),
-        }
-    };
+    let target_workspace = get_target_workspace(&cli, &windows)?;
 
     let is_workspace_zero = matches!(target_workspace, WorkspaceReferenceArg::Index(0));
 
