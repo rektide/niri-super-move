@@ -88,6 +88,14 @@ pub struct Cli {
     /// Case-sensitive regex matching (default: case-insensitive)
     #[arg(short = 'I', long, default_value_t = false)]
     pub case_sensitive: bool,
+
+    /// Command to launch (process will be detached)
+    #[arg(long, num_args = 1.., allow_hyphen_values = true)]
+    pub command: Option<Vec<String>>,
+
+    /// Timeout in seconds for window to appear (default: 10)
+    #[arg(long, value_name = "SECONDS")]
+    pub timeout: Option<u64>,
 }
 
 pub fn build_matchers(cli: &Cli) -> Vec<WindowMatcher> {

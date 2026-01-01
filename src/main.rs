@@ -1,3 +1,4 @@
+mod launch_coordinator;
 mod matchers;
 mod window;
 mod workspace;
