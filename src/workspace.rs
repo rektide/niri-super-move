@@ -20,36 +20,32 @@ pub fn bump_workspaces_down(socket: &mut Socket, verbose: bool) -> Result<()> {
         eprintln!("Found {} workspace(s)", workspaces.len());
     }
 
-    // Move workspaces in reverse order so the empty last workspace ends up at index 1
-    for (_i, workspace) in workspaces.iter().enumerate().rev() {
-        if workspace.idx == 0 {
-            // Skip workspace at index 0 (if it exists) - we want to preserve index 0 as empty
-            continue;
-        }
+    // Find the workspace with the highest index
+    let last_workspace = workspaces
+        .iter()
+        .max_by_key(|w| w.idx)
+        .context("No workspaces found")?;
 
-        let new_index = (workspace.idx + 1) as usize;
+    if verbose {
+        eprintln!(
+            "Moving last workspace (index: {}, id: {}) to index 1",
+            last_workspace.idx, last_workspace.id
+        );
+    }
 
-        if verbose {
-            eprintln!(
-                "Moving workspace {} (id: {}) to index {}",
-                workspace.idx, workspace.id, new_index
-            );
-        }
+    let action = Action::MoveWorkspaceToIndex {
+        index: 1,
+        reference: Some(niri_ipc::WorkspaceReferenceArg::Id(last_workspace.id)),
+    };
 
-        let action = Action::MoveWorkspaceToIndex {
-            index: new_index,
-            reference: Some(niri_ipc::WorkspaceReferenceArg::Id(workspace.id)),
-        };
+    let reply = socket
+        .send(Request::Action(action))
+        .context("Failed to send move workspace action")?;
 
-        let reply = socket
-            .send(Request::Action(action))
-            .context("Failed to send move workspace action")?;
-
-        match reply {
-            Ok(Response::Handled) => {}
-            Ok(response) => anyhow::bail!("Unexpected response: {:?}", response),
-            Err(e) => anyhow::bail!("Error from niri: {}", e),
-        }
+    match reply {
+        Ok(Response::Handled) => {}
+        Ok(response) => anyhow::bail!("Unexpected response: {:?}", response),
+        Err(e) => anyhow::bail!("Error from niri: {}", e),
     }
 
     if verbose {
