@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::Parser;
-use niri_ipc::{socket::Socket, Action, Request, Response, WorkspaceReferenceArg};
+use niri_ipc::{socket::Socket, Action, Request, Response, WorkspaceReferenceArg, Window};
 use regex::Regex;
 use std::collections::HashSet;
 
@@ -28,6 +28,110 @@ struct Cli {
     no_focus: bool,
 }
 
+enum MatcherType {
+    Id(u64),
+    Title(Regex),
+    AppId(Regex),
+}
+
+struct Matcher {
+    kind: MatcherType,
+    description: String,
+}
+
+impl Matcher {
+    fn new_id(id: u64, description: String) -> Self {
+        Self {
+            kind: MatcherType::Id(id),
+            description,
+        }
+    }
+
+    fn new_title(regex: Regex, description: String) -> Self {
+        Self {
+            kind: MatcherType::Title(regex),
+            description,
+        }
+    }
+
+    fn new_app_id(regex: Regex, description: String) -> Self {
+        Self {
+            kind: MatcherType::AppId(regex),
+            description,
+        }
+    }
+
+    fn matches(&self, window: &Window) -> bool {
+        match &self.kind {
+            MatcherType::Id(id) => window.id == *id,
+            MatcherType::Title(regex) => {
+                window
+                    .title
+                    .as_deref()
+                    .map(|t| regex.is_match(t))
+                    .unwrap_or(false)
+            }
+            MatcherType::AppId(regex) => {
+                window
+                    .app_id
+                    .as_deref()
+                    .map(|a| regex.is_match(a))
+                    .unwrap_or(false)
+            }
+        }
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+}
+
+fn build_matchers(cli: &Cli) -> Vec<Matcher> {
+    let mut matchers = Vec::with_capacity(cli.id.len() + cli.title.len() + cli.app_id.len());
+
+    for id_str in &cli.id {
+        if let Ok(id_num) = id_str.parse::<u64>() {
+            let description = format!("ID '{}'", id_str);
+            matchers.push(Matcher::new_id(id_num, description));
+        }
+    }
+
+    for pattern in &cli.title {
+        if let Ok(regex) = Regex::new(pattern) {
+            let description = format!("Title pattern '{}'", pattern);
+            matchers.push(Matcher::new_title(regex, description));
+        } else {
+            eprintln!("Warning: Invalid title regex '{}'", pattern);
+        }
+    }
+
+    for pattern in &cli.app_id {
+        if let Ok(regex) = Regex::new(pattern) {
+            let description = format!("App-ID pattern '{}'", pattern);
+            matchers.push(Matcher::new_app_id(regex, description));
+        } else {
+            eprintln!("Warning: Invalid app-id regex '{}'", pattern);
+        }
+    }
+
+    matchers
+}
+
+fn find_matching_windows<'a>(windows: &'a [Window], matchers: &'a [Matcher]) -> Vec<(&'a Matcher, Vec<Window>)> {
+    matchers
+        .iter()
+        .map(|matcher| {
+            let matched: Vec<Window> = windows
+                .iter()
+                .filter(|w| matcher.matches(w))
+                .cloned()
+                .collect();
+
+            (matcher, matched)
+        })
+        .collect()
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -37,38 +141,26 @@ fn main() -> Result<()> {
 
     let target_workspace = parse_workspace_arg(&cli.workspace)?;
 
+    let matchers = build_matchers(&cli);
+
+    if matchers.is_empty() {
+        anyhow::bail!("At least one matcher must be provided (--id, --title, or --app-id)");
+    }
+
     let mut matched_window_ids = HashSet::new();
 
-    for id in &cli.id {
-        if let Ok(id_num) = id.parse::<u64>() {
-            if let Some(window) = windows.iter().find(|w| w.id == id_num) {
-                matched_window_ids.insert(window.id);
-                eprintln!(
-                    "ID '{}' matched window: ID={}, Title={}, App-ID={}",
-                    id,
-                    window.id,
-                    window.title.as_deref().unwrap_or("<none>"),
-                    window.app_id.as_deref().unwrap_or("<none>")
-                );
-            } else {
-                eprintln!("Warning: No window found with ID '{}'", id);
-            }
-        } else {
-            eprintln!("Warning: Invalid window ID '{}'", id);
-        }
-    }
+    let matching_results = find_matching_windows(&windows, &matchers);
 
-    for pattern in &cli.title {
-        let matched = match_windows_by_title(&windows, pattern);
-        if matched.is_empty() {
-            eprintln!("Warning: No windows matched title pattern '{}'", pattern);
+    for (matcher, matched_windows) in matching_results {
+        if matched_windows.is_empty() {
+            eprintln!("Warning: No windows matched {}", matcher.description());
         } else {
             eprintln!(
-                "Title pattern '{}' matched {} window(s)",
-                pattern,
-                matched.len()
+                "{} matched {} window(s)",
+                matcher.description(),
+                matched_windows.len()
             );
-            for window in &matched {
+            for window in &matched_windows {
                 eprintln!(
                     "  - ID: {}, Title: {}, App-ID: {}",
                     window.id,
@@ -77,37 +169,14 @@ fn main() -> Result<()> {
                 );
             }
         }
-        for window in matched {
-            matched_window_ids.insert(window.id);
-        }
-    }
-
-    for pattern in &cli.app_id {
-        let matched = match_windows_by_app_id(&windows, pattern);
-        if matched.is_empty() {
-            eprintln!("Warning: No windows matched app-id pattern '{}'", pattern);
-        } else {
-            eprintln!(
-                "App-ID pattern '{}' matched {} window(s)",
-                pattern,
-                matched.len()
-            );
-            for window in &matched {
-                eprintln!(
-                    "  - ID: {}, Title: {}, App-ID: {}",
-                    window.id,
-                    window.title.as_deref().unwrap_or("<none>"),
-                    window.app_id.as_deref().unwrap_or("<none>")
-                );
-            }
-        }
-        for window in matched {
+        for window in &matched_windows {
             matched_window_ids.insert(window.id);
         }
     }
 
     if matched_window_ids.is_empty() {
-        anyhow::bail!("No windows matched any of the provided patterns");
+        eprintln!("Error: No windows matched any of the provided patterns");
+        std::process::exit(2);
     }
 
     let unique_count = matched_window_ids.len();
@@ -127,7 +196,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn get_windows(socket: &mut Socket) -> Result<Vec<niri_ipc::Window>> {
+fn get_windows(socket: &mut Socket) -> Result<Vec<Window>> {
     let reply = socket
         .send(Request::Windows)
         .context("Failed to request windows list")?;
@@ -151,48 +220,6 @@ fn parse_workspace_arg(arg: &str) -> Result<WorkspaceReferenceArg> {
     }
 
     Ok(WorkspaceReferenceArg::Name(arg.to_string()))
-}
-
-fn match_windows_by_title(windows: &[niri_ipc::Window], pattern: &str) -> Vec<niri_ipc::Window> {
-    let regex = match Regex::new(pattern) {
-        Ok(re) => re,
-        Err(e) => {
-            eprintln!("Warning: Invalid title regex '{}': {}", pattern, e);
-            return Vec::new();
-        }
-    };
-
-    windows
-        .iter()
-        .filter(|w| {
-            w.title
-                .as_ref()
-                .map(|t| regex.is_match(t))
-                .unwrap_or(false)
-        })
-        .cloned()
-        .collect()
-}
-
-fn match_windows_by_app_id(windows: &[niri_ipc::Window], pattern: &str) -> Vec<niri_ipc::Window> {
-    let regex = match Regex::new(pattern) {
-        Ok(re) => re,
-        Err(e) => {
-            eprintln!("Warning: Invalid app-id regex '{}': {}", pattern, e);
-            return Vec::new();
-        }
-    };
-
-    windows
-        .iter()
-        .filter(|w| {
-            w.app_id
-                .as_ref()
-                .map(|a| regex.is_match(a))
-                .unwrap_or(false)
-        })
-        .cloned()
-        .collect()
 }
 
 fn move_window_to_workspace(
