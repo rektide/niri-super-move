@@ -40,16 +40,8 @@ fn get_target_workspace(cli: &Cli, windows: &[niri_ipc::Window]) -> Result<Works
     }
 }
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
-
-    let mut socket = Socket::connect().context("Failed to connect to niri IPC socket")?;
-
-    let windows = get_windows(&mut socket, cli.verbose)?;
-
-    let matchers = build_matchers(&cli);
-
-    let matched_window_ids = if let Some(command) = &cli.command {
+fn get_matched_window_ids(cli: &Cli, windows: &[niri_ipc::Window]) -> Result<HashSet<u64>> {
+    if let Some(command) = &cli.command {
         eprintln!("Command mode: launching {:?} and waiting for window", command);
 
         let timeout = Duration::from_secs(cli.timeout.unwrap_or(10));
@@ -58,7 +50,7 @@ fn main() -> Result<()> {
 
         eprintln!("Found window ID: {}", window_id);
 
-        HashSet::from([window_id])
+        Ok(HashSet::from([window_id]))
     } else if cli.current {
         eprintln!("Current mode: matching focused window");
 
@@ -66,15 +58,14 @@ fn main() -> Result<()> {
         match focused_window {
             Some(window) => {
                 eprintln!("Matched focused window: ID {}", window.id);
-                HashSet::from([window.id])
+                Ok(HashSet::from([window.id]))
             }
             None => anyhow::bail!("No focused window found"),
         }
-    } else if matchers.is_empty() {
+    } else if cli.id.is_empty() && cli.title.is_empty() && cli.app_id.is_empty() && cli.pid.is_empty() {
         eprintln!("No matchers provided, launching default terminal: x-terminal-emulator");
 
-        let implicit_command = vec
-!["x-terminal-emulator".to_string()];
+        let implicit_command = vec!["x-terminal-emulator".to_string()];
 
         let timeout = Duration::from_secs(cli.timeout.unwrap_or(10));
         let window_id = launch_coordinator::launch_and_wait(&implicit_command, timeout)
@@ -82,10 +73,20 @@ fn main() -> Result<()> {
 
         eprintln!("Found window ID: {}", window_id);
 
-        HashSet::from([window_id])
+        Ok(HashSet::from([window_id]))
     } else {
-        find_matching_windows(&windows, &matchers)
-    };
+        Ok(find_matching_windows(windows, &build_matchers(cli)))
+    }
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    let mut socket = Socket::connect().context("Failed to connect to niri IPC socket")?;
+
+    let windows = get_windows(&mut socket, cli.verbose)?;
+
+    let matched_window_ids = get_matched_window_ids(&cli, &windows)?;
 
     let target_workspace = get_target_workspace(&cli, &windows)?;
 
