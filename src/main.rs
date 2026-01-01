@@ -26,6 +26,10 @@ struct Cli {
     /// Don't follow focus after moving
     #[arg(short = 'f', long, default_value_t = false)]
     no_focus: bool,
+
+    /// Verbose output
+    #[arg(short = 'v', long, default_value_t = false)]
+    verbose: bool,
 }
 
 enum MatcherType {
@@ -137,7 +141,7 @@ fn main() -> Result<()> {
 
     let mut socket = Socket::connect().context("Failed to connect to niri IPC socket")?;
 
-    let windows = get_windows(&mut socket)?;
+    let windows = get_windows(&mut socket, cli.verbose)?;
 
     let target_workspace = parse_workspace_arg(&cli.workspace)?;
 
@@ -196,13 +200,26 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn get_windows(socket: &mut Socket) -> Result<Vec<Window>> {
+fn get_windows(socket: &mut Socket, verbose: bool) -> Result<Vec<Window>> {
     let reply = socket
         .send(Request::Windows)
         .context("Failed to request windows list")?;
 
     match reply {
-        Ok(Response::Windows(windows)) => Ok(windows),
+        Ok(Response::Windows(windows)) => {
+            if verbose {
+                eprintln!("All windows:");
+                for window in &windows {
+                    eprintln!(
+                        "  - ID: {}, Title: {}, App-ID: {}",
+                        window.id,
+                        window.title.as_deref().unwrap_or("<none>"),
+                        window.app_id.as_deref().unwrap_or("<none>")
+                    );
+                }
+            }
+            Ok(windows)
+        }
         Ok(response) => anyhow::bail!("Unexpected response: {:?}", response),
         Err(e) => anyhow::bail!("Error from niri: {}", e),
     }
